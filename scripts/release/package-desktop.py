@@ -158,7 +158,7 @@ def main():
     if macos:
         version = re.search(r'^version = "(.+)"', (REPO / "Cargo.toml").read_text(), re.M).group(1)
         (args.out / "Contents/Info.plist").write_text(
-            INFO_PLIST.replace("VERSION", version).replace("MINIMUM_SYSTEM_VERSION", macos_min_version))
+            INFO_PLIST.replace("MINIMUM_SYSTEM_VERSION", macos_min_version).replace("VERSION", version))
         copy(ICONS / "lighttouch.icns", res / "lighttouch.icns")
         given = sorted(libs.iterdir()) if libs.is_dir() else []
         kegs = bundle_dylibs({res / engine: args.engine, res / "usbmuxd-qemu": args.usbmuxd,
