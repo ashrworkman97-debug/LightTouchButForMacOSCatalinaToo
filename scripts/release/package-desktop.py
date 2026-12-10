@@ -3,6 +3,7 @@
 
     package-desktop.py OUT --os linux|windows|macos --app BIN --firmwarekit BIN --engine LIB --usbmuxd BIN
         --guest-tools DIR [--lib FILE_OR_DIR]... [--notices GROUP=DIR]... [--group-source GROUP=URL]... [--source-reference URL] [--zip] [--appimage TOOLS]
+        [--macos-arch arm64|x86_64] [--macos-min-version VERSION]  (macOS only; supplied binaries must already match)
         [--onefile]
 
 OUT/                    lighttouch[.exe]; Linux also gets LightTouch, a launcher that puts lib/ on the library path
@@ -34,6 +35,7 @@ REPO = Path(__file__).resolve().parents[2]
 ICONS = REPO / "crates/lighttouch/assets/icon"  # art/icon/make-icons.py
 NAME = re.compile(r"[A-Za-z0-9._-]+")  # what the licence page accepts in a notice path
 TRIPLES = {"linux": "x86_64-unknown-linux-gnu", "windows": "x86_64-pc-windows-gnu", "macos": "aarch64-apple-darwin"}
+MACOS_TRIPLES = {"arm64": "aarch64-apple-darwin", "x86_64": "x86_64-apple-darwin"}
 INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -51,7 +53,7 @@ INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 	<key>CFBundleShortVersionString</key>
 	<string>VERSION</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>13.0</string>
+	<string>MINIMUM_SYSTEM_VERSION</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
@@ -110,6 +112,9 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("out", type=Path)
     a.add_argument("--os", required=True, choices=sorted(TRIPLES))
+    a.add_argument("--macos-arch", choices=sorted(MACOS_TRIPLES), default="arm64",
+                   help="macOS bundle architecture (default: arm64; use x86_64 for Intel Macs)")
+    a.add_argument("--macos-min-version", help="macOS bundle launch minimum (default: 13.0 for arm64, 10.15 for x86_64); supplied binaries must be built for this minimum or older")
     a.add_argument("--app", type=Path, required=True)
     a.add_argument("--firmwarekit", type=Path, required=True)
     a.add_argument("--engine", type=Path, required=True)
@@ -124,6 +129,10 @@ def main():
     a.add_argument("--onefile", action="store_true", help="(Windows) also write OUT.exe with the resources inside")
     args = a.parse_args()
     windows, macos = args.os == "windows", args.os == "macos"
+    if not macos and (args.macos_arch != "arm64" or args.macos_min_version is not None):
+        a.error("--macos-arch and --macos-min-version can only be used with --os macos")
+    target = MACOS_TRIPLES[args.macos_arch] if macos else TRIPLES[args.os]
+    macos_min_version = args.macos_min_version or ("10.15" if args.macos_arch == "x86_64" else "13.0")
     exe = ".exe" if windows else ""
 
     if args.out.exists():
@@ -148,7 +157,8 @@ def main():
     kegs = []
     if macos:
         version = re.search(r'^version = "(.+)"', (REPO / "Cargo.toml").read_text(), re.M).group(1)
-        (args.out / "Contents/Info.plist").write_text(INFO_PLIST.replace("VERSION", version))
+        (args.out / "Contents/Info.plist").write_text(
+            INFO_PLIST.replace("VERSION", version).replace("MINIMUM_SYSTEM_VERSION", macos_min_version))
         copy(ICONS / "lighttouch.icns", res / "lighttouch.icns")
         given = sorted(libs.iterdir()) if libs.is_dir() else []
         kegs = bundle_dylibs({res / engine: args.engine, res / "usbmuxd-qemu": args.usbmuxd,
@@ -169,7 +179,7 @@ def main():
     for group, package, features in [("frontend", "lighttouch", "lighttouch-services/vendored-openssl"),
                                      ("firmware", "lighttouch-firmware", "")]:
         command = [sys.executable, str(stage), str(licenses / group), "--package", package,
-                   "--target", TRIPLES[args.os], "--source-reference", args.source_reference]
+                   "--target", target, "--source-reference", args.source_reference]
         subprocess.run(command + (["--features", features] if features else []), check=True)
     sources = dict(spec.split("=", 1) for spec in args.group_source)
     groups = {}
