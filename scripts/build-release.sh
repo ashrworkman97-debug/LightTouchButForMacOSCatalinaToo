@@ -45,6 +45,7 @@ D=$HOME/Documents/LightTouch-Development
 : "${LT_MAC_ARCH:=arm64}"                                             # arm64 (default) or x86_64 (Intel Catalina)
 : "${LT_MAC_BREW_PREFIX:=$([ "$LT_MAC_ARCH" = x86_64 ] && echo /usr/local || echo /opt/homebrew)}"
 : "${LT_MAC_MIN_VERSION:=$([ "$LT_MAC_ARCH" = x86_64 ] && echo 10.15 || echo 13.0)}"
+: "${LT_MAC_JOBS:=1}"                                               # keep native builds within modest Mac memory; raise if available
 : "${LT_MAC_PYTHON:=$LT_MAC_BREW_PREFIX/bin/python3.13}"
 : "${LT_MAC_OPENSSL:=$LT_MAC_BREW_PREFIX/opt/openssl@3}"
 : "${LT_MAC_VENDOR:=/Applications/Light Touch.app/Contents}"         # LightTouchMac app: its USB bridge (MacOS/usbmuxd)
@@ -250,10 +251,10 @@ step_macos() {
     # packager bundles the Homebrew libraries both load, with their licence files, and signs the app ad hoc.
     mac_sh "export PATH=\$HOME/.cargo/bin:$LT_MAC_BREW_PREFIX/bin:/usr/bin:/bin:/usr/sbin:/sbin; cd $m
         caffeinate -s $LT_MAC_PYTHON app/macOS/build-engine.py --qemu-source \$PWD/qemu --output \$PWD/engine --python $LT_MAC_PYTHON \
-            --openssl-prefix $LT_MAC_OPENSSL --deployment-target $LT_MAC_MIN_VERSION --ffmpeg-archive \$PWD/$ff > engine.log 2>&1 || { tail -30 engine.log; exit 1; }
+            --openssl-prefix $LT_MAC_OPENSSL --deployment-target $LT_MAC_MIN_VERSION --jobs $LT_MAC_JOBS --ffmpeg-archive \$PWD/$ff > engine.log 2>&1 || { tail -30 engine.log; exit 1; }
         brew list sdl2 > /dev/null 2>&1 || brew install sdl2 > /dev/null
         brew list sdl3 > /dev/null 2>&1 || brew install sdl3 > /dev/null
-        (cd app && MACOSX_DEPLOYMENT_TARGET=$LT_MAC_MIN_VERSION caffeinate -s cargo build --release $cargo_lock_flag --target $target -p lighttouch -p lighttouch-firmware \
+        (cd app && MACOSX_DEPLOYMENT_TARGET=$LT_MAC_MIN_VERSION caffeinate -s cargo build --release $cargo_lock_flag --jobs $LT_MAC_JOBS --target $target -p lighttouch -p lighttouch-firmware \
             --features lighttouch-services/vendored-openssl) > app.log 2>&1 || { tail -30 app.log; exit 1; }
         $LT_MAC_PYTHON -B app/scripts/release/package-desktop.py \$PWD/LightTouch.app --os macos --macos-arch $LT_MAC_ARCH --macos-min-version $LT_MAC_MIN_VERSION --app app/target/$target/release/lighttouch \
             --firmwarekit app/target/$target/release/firmwarekit --engine engine/libqemu-arm.dylib --usbmuxd '$LT_MAC_VENDOR/MacOS/usbmuxd' \
