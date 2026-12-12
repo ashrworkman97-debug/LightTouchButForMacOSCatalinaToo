@@ -28,15 +28,15 @@ def main():
     parser.add_argument("--python", type=Path, required=True)
     parser.add_argument("--openssl-prefix", type=Path, required=True)
     parser.add_argument("--jobs", type=int, choices=[1, 2], default=2)
-    parser.add_argument("--deployment-target", default="10.15",
-                        help="minimum macOS version for every engine object and linked dependency (default: 10.15)")
+    parser.add_argument("--deployment-target", default="13.0",
+                        help="minimum macOS version for every engine object and linked dependency (default: 13.0; Intel Catalina: 10.15)")
     parser.add_argument("--archive-revision", help="exact Git revision when using a recorded source archive")
     parser.add_argument("--ffmpeg-archive", type=Path, help="FFmpeg source tarball, built with only the codecs the engine uses into OUTPUT/codec")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("native macOS compiler/SDK required")
-    if args.deployment_target != "10.15":
-        parser.error("this Catalina build recipe currently supports deployment target 10.15 only")
+    if args.deployment_target not in ("10.15", "13.0"):
+        parser.error("--deployment-target must be 10.15 (Intel Catalina) or 13.0 (Apple Silicon default)")
     source, output = args.qemu_source.resolve(), args.output.absolute()
     if output.exists() or output.is_symlink():
         parser.error("--output must be absent; existing build directories are preserved")
