@@ -40,10 +40,13 @@ raw-window-handle = "0.6"
 
 # The window draws with Metal on macOS (ui::run): macOS holds an OpenGL window to 60 Hz on a ProMotion panel, so a
 # 60 fps guest frame waited up to a whole refresh and the pages scrolled at 60.
-[target.'cfg(target_os = "macos")'.dependencies]
-# CPAL 0.17+ links CoreAudio process-tap APIs introduced after Catalina. Keep the
-# macOS backend on 0.16, the last line confirmed to build on 10.15.
+[target.'cfg(all(target_os = "macos", target_arch = "x86_64"))'.dependencies]
+# CPAL 0.17+ links CoreAudio process-tap APIs introduced after Catalina.
+# Version 0.16 is the last line confirmed to build on 10.15.
 cpal = "=0.16.0"
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+cpal = "0.18"
 eframe = { version = "0.37", default-features = false, features = ["wgpu"] }
 
 [target.'cfg(windows)'.dependencies]
