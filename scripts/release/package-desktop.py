@@ -202,7 +202,9 @@ def main():
     target = MACOS_TRIPLES[args.macos_arch] if macos else TRIPLES[args.os]
     macos_min_version = args.macos_min_version or ("10.15" if args.macos_arch == "x86_64" else "13.0")
     exe = ".exe" if windows else ""
-    if macos:\n        verify_macos_inputs(args, args.macos_arch, macos_min_version)\n
+    if macos:
+        verify_macos_inputs(args, args.macos_arch, macos_min_version)
+
     if args.out.exists():
         shutil.rmtree(args.out)
     res = args.out / ("Contents/Resources" if macos else "resources")
