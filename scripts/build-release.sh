@@ -231,7 +231,10 @@ step_macos() {
         x86_64) target=x86_64-apple-darwin; [ "$LT_MAC_MIN_VERSION" = 10.15 ] || { echo "Intel builds require macOS 10.15 in this recipe" >&2; exit 1; } ;;
         *) echo "LT_MAC_ARCH must be arm64 or x86_64" >&2; exit 2 ;;
     esac
-    local tools=${LT_GUEST_TOOLS:-$R/app/build/firmware-tools} n=$LT_DESKTOP_NOTICES ff
+    local tools=${LT_GUEST_TOOLS:-$R/app/build/firmware-tools} n=$LT_DESKTOP_NOTICES ff cargo_lock=(--locked)
+    # Intel Catalina uses the older CPAL dependency; let Cargo add that target-specific
+    # resolution to this detached release worktree's lockfile before building.
+    [ "$LT_MAC_ARCH" = x86_64 ] && cargo_lock=()
     need "$tools" "guest tools"; need "$LT_FFMPEG_ARCHIVE" "FFmpeg 9.0.1 archive"
     need "$n/linux/engine/qemu-ios" "engine notices"; need "$n/linux/usb" "USB bridge notices"
     app_rev=$(rev "$R/app"); engine_rev=$(rev "$R/engine"); ff=$(basename "$LT_FFMPEG_ARCHIVE")
@@ -250,7 +253,7 @@ step_macos() {
             --openssl-prefix $LT_MAC_OPENSSL --deployment-target $LT_MAC_MIN_VERSION --ffmpeg-archive \$PWD/$ff > engine.log 2>&1 || { tail -30 engine.log; exit 1; }
         brew list sdl2 > /dev/null 2>&1 || brew install sdl2 > /dev/null
         brew list sdl3 > /dev/null 2>&1 || brew install sdl3 > /dev/null
-        (cd app && MACOSX_DEPLOYMENT_TARGET=$LT_MAC_MIN_VERSION caffeinate -s cargo build --release --locked --target $target -p lighttouch -p lighttouch-firmware \
+        (cd app && MACOSX_DEPLOYMENT_TARGET=$LT_MAC_MIN_VERSION caffeinate -s cargo build --release "${cargo_lock[@]}" --target $target -p lighttouch -p lighttouch-firmware \
             --features lighttouch-services/vendored-openssl) > app.log 2>&1 || { tail -30 app.log; exit 1; }
         $LT_MAC_PYTHON -B app/scripts/release/package-desktop.py \$PWD/LightTouch.app --os macos --macos-arch $LT_MAC_ARCH --macos-min-version $LT_MAC_MIN_VERSION --app app/target/$target/release/lighttouch \
             --firmwarekit app/target/$target/release/firmwarekit --engine engine/libqemu-arm.dylib --usbmuxd '$LT_MAC_VENDOR/MacOS/usbmuxd' \
