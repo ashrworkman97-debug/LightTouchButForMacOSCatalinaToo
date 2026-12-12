@@ -42,8 +42,12 @@ D=$HOME/Documents/LightTouch-Development
 : "${LT_FFMPEG_ARCHIVE:=$LT_INPUTS/backend/deps-linux/ffmpeg-9.0.1.tar.xz}"   # checked by its SHA-256
 : "${LT_MAC:=}"                                                      # user@host of the Mac; local: this machine is one
 : "${LT_MAC_ROOT:=Documents}"                                        # on the Mac, relative to home
-: "${LT_MAC_PYTHON:=/opt/homebrew/bin/python3.13}"
-: "${LT_MAC_OPENSSL:=/opt/homebrew/opt/openssl@3}"
+: "${LT_MAC_ARCH:=arm64}"                                             # arm64 (default) or x86_64 (Intel Catalina)
+: "${LT_MAC_BREW_PREFIX:=$([ "$LT_MAC_ARCH" = x86_64 ] && echo /usr/local || echo /opt/homebrew)}"
+: "${LT_MAC_MIN_VERSION:=$([ "$LT_MAC_ARCH" = x86_64 ] && echo 10.15 || echo 13.0)}"
+: "${LT_MAC_JOBS:=1}"                                               # keep native builds within modest Mac memory; raise if available
+: "${LT_MAC_PYTHON:=$LT_MAC_BREW_PREFIX/bin/python3.13}"
+: "${LT_MAC_OPENSSL:=$LT_MAC_BREW_PREFIX/opt/openssl@3}"
 : "${LT_MAC_VENDOR:=/Applications/Light Touch.app/Contents}"         # LightTouchMac app: its USB bridge (MacOS/usbmuxd)
 : "${LT_PRERELEASE:=true}"
 : "${LT_DESKTOP_NOTICES:=$D/desktop/notices}"                        # linux/ and windows/, each engine/ and usb/
@@ -222,8 +226,16 @@ mac_get() { if [ "$LT_MAC" = local ]; then cp "$HOME/$1" "$2"; else scp -q "$LT_
 
 step_macos() {
     [ -n "$LT_MAC" ] || { echo "the macOS build runs on a Mac: set LT_MAC=user@host (or local on one)" >&2; exit 1; }
-    local m="$LT_MAC_ROOT/LightTouch-Release-$VER" out=LightTouch-$V-macOS-arm64 app_rev engine_rev
-    local tools=${LT_GUEST_TOOLS:-$R/app/build/firmware-tools} n=$LT_DESKTOP_NOTICES ff
+    local m="$LT_MAC_ROOT/LightTouch-Release-$VER" out=LightTouch-$V-macOS-$LT_MAC_ARCH app_rev engine_rev target
+    case "$LT_MAC_ARCH" in
+        arm64) target=aarch64-apple-darwin; [ "$LT_MAC_MIN_VERSION" = 13.0 ] || { echo "arm64 builds require macOS 13.0 in this recipe" >&2; exit 1; } ;;
+        x86_64) target=x86_64-apple-darwin; [ "$LT_MAC_MIN_VERSION" = 10.15 ] || { echo "Intel builds require macOS 10.15 in this recipe" >&2; exit 1; } ;;
+        *) echo "LT_MAC_ARCH must be arm64 or x86_64" >&2; exit 2 ;;
+    esac
+    local tools=${LT_GUEST_TOOLS:-$R/app/build/firmware-tools} n=$LT_DESKTOP_NOTICES ff cargo_lock_flag=--locked
+    # Intel Catalina uses the older CPAL dependency; let Cargo add that target-specific
+    # resolution to this detached release worktree's lockfile before building.
+    [ "$LT_MAC_ARCH" = x86_64 ] && cargo_lock_flag=
     need "$tools" "guest tools"; need "$LT_FFMPEG_ARCHIVE" "FFmpeg 9.0.1 archive"
     need "$n/linux/engine/qemu-ios" "engine notices"; need "$n/linux/usb" "USB bridge notices"
     app_rev=$(rev "$R/app"); engine_rev=$(rev "$R/engine"); ff=$(basename "$LT_FFMPEG_ARCHIVE")
@@ -237,15 +249,18 @@ step_macos() {
     mac_put "$LT_FFMPEG_ARCHIVE" "$m/"
     # The engine links an FFmpeg with only the codecs it uses; the USB bridge is the LightTouchMac app's ($LT_MAC_VENDOR). The
     # packager bundles the Homebrew libraries both load, with their licence files, and signs the app ad hoc.
-    mac_sh "export PATH=\$HOME/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin; cd $m
+    mac_sh "export PATH=\$HOME/.cargo/bin:$LT_MAC_BREW_PREFIX/bin:/usr/bin:/bin:/usr/sbin:/sbin; cd $m
+        lipo -verify_arch $LT_MAC_ARCH '$LT_MAC_VENDOR/MacOS/usbmuxd' || { echo 'LightTouchMac usbmuxd does not contain the selected architecture: $LT_MAC_ARCH' >&2; exit 1; }
+        rustup target add $target
+        export HOMEBREW_MAKE_JOBS=$LT_MAC_JOBS
         caffeinate -s $LT_MAC_PYTHON app/macOS/build-engine.py --qemu-source \$PWD/qemu --output \$PWD/engine --python $LT_MAC_PYTHON \
-            --openssl-prefix $LT_MAC_OPENSSL --ffmpeg-archive \$PWD/$ff > engine.log 2>&1 || { tail -30 engine.log; exit 1; }
+            --openssl-prefix $LT_MAC_OPENSSL --deployment-target $LT_MAC_MIN_VERSION --jobs $LT_MAC_JOBS --ffmpeg-archive \$PWD/$ff > engine.log 2>&1 || { tail -30 engine.log; exit 1; }
         brew list sdl2 > /dev/null 2>&1 || brew install sdl2 > /dev/null
         brew list sdl3 > /dev/null 2>&1 || brew install sdl3 > /dev/null
-        (cd app && caffeinate -s cargo build --release --locked -p lighttouch -p lighttouch-firmware \
+        (cd app && MACOSX_DEPLOYMENT_TARGET=$LT_MAC_MIN_VERSION caffeinate -s cargo build --release $cargo_lock_flag --jobs $LT_MAC_JOBS --target $target -p lighttouch -p lighttouch-firmware \
             --features lighttouch-services/vendored-openssl) > app.log 2>&1 || { tail -30 app.log; exit 1; }
-        $LT_MAC_PYTHON -B app/scripts/release/package-desktop.py \$PWD/LightTouch.app --os macos --app app/target/release/lighttouch \
-            --firmwarekit app/target/release/firmwarekit --engine engine/libqemu-arm.dylib --usbmuxd '$LT_MAC_VENDOR/MacOS/usbmuxd' \
+        $LT_MAC_PYTHON -B app/scripts/release/package-desktop.py \$PWD/LightTouch.app --os macos --macos-arch $LT_MAC_ARCH --macos-min-version $LT_MAC_MIN_VERSION --app app/target/$target/release/lighttouch \
+            --firmwarekit app/target/$target/release/firmwarekit --engine engine/libqemu-arm.dylib --usbmuxd '$LT_MAC_VENDOR/MacOS/usbmuxd' \
             --guest-tools guest-tools --lib \$(brew --prefix sdl2)/lib/libSDL2-2.0.0.dylib --lib \$(brew --prefix sdl3)/lib/libSDL3.dylib \
             --notices engine=\$PWD/notices/engine --notices usb=\$PWD/notices/usb \
             --group-source engine=$GH_ENGINE > package.log 2>&1 || { tail -30 package.log; exit 1; }
@@ -271,7 +286,7 @@ step_publish() {
     grep -q CHECKSUMS "$notes" && { echo "run finish first: NOTES.md has no checksums" >&2; exit 1; }
     title=$(head -1 "$notes" | sed 's/^# *//')
     for f in LightTouch-$V-android-arm64.apk LightTouch-$V-Linux-x86_64.AppImage LightTouch-$V-Windows-x86_64.exe \
-             LightTouch-$V-macOS-arm64.zip armv6.itpack armv7.itpack LightTouch-$V-source.tar.gz qemu-ios-$V-source.tar.gz \
+             LightTouch-$V-macOS-$LT_MAC_ARCH.zip armv6.itpack armv7.itpack LightTouch-$V-source.tar.gz qemu-ios-$V-source.tar.gz \
              SHA256SUMS RELEASE-MANIFEST.json LICENSE.txt; do need "$OUTD/$f" "package"; assets+=("$OUTD/$f"); done
     (cd "$OUTD" && sha256sum -c --quiet SHA256SUMS)
     git -C "$REPO" push -q origin "$V"

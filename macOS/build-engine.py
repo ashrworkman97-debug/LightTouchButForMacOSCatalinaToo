@@ -28,11 +28,15 @@ def main():
     parser.add_argument("--python", type=Path, required=True)
     parser.add_argument("--openssl-prefix", type=Path, required=True)
     parser.add_argument("--jobs", type=int, choices=[1, 2], default=2)
+    parser.add_argument("--deployment-target", default="13.0",
+                        help="minimum macOS version for every engine object and linked dependency (default: 13.0; Intel Catalina: 10.15)")
     parser.add_argument("--archive-revision", help="exact Git revision when using a recorded source archive")
     parser.add_argument("--ffmpeg-archive", type=Path, help="FFmpeg source tarball, built with only the codecs the engine uses into OUTPUT/codec")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("native macOS compiler/SDK required")
+    if args.deployment_target not in ("10.15", "13.0"):
+        parser.error("--deployment-target must be 10.15 (Intel Catalina) or 13.0 (Apple Silicon default)")
     source, output = args.qemu_source.resolve(), args.output.absolute()
     if output.exists() or output.is_symlink():
         parser.error("--output must be absent; existing build directories are preserved")
@@ -47,6 +51,12 @@ def main():
     output.mkdir(parents=True)
     prefix = args.openssl_prefix.resolve()
     env = dict(os.environ)
+    # Apply the deployment target to QEMU, FFmpeg (if built here), and every compiler/linker
+    # subprocess. Setting only Info.plist would still allow newer-OS load commands into the bundle.
+    deployment_flag = "-mmacosx-version-min=" + args.deployment_target
+    env["MACOSX_DEPLOYMENT_TARGET"] = args.deployment_target
+    for variable in ("CFLAGS", "CXXFLAGS", "LDFLAGS"):
+        env[variable] = (env.get(variable, "") + " " + deployment_flag).strip()
     env["PKG_CONFIG_PATH"] = str(prefix / "lib/pkgconfig") + ":" + env.get("PKG_CONFIG_PATH", "")
     commands = []
     if args.ffmpeg_archive:
@@ -69,8 +79,8 @@ def main():
          "--without-default-devices", "--with-devices-arm=portable", "--enable-tcg",
          "--enable-pixman", "--enable-slirp", "--disable-gnutls", "--enable-nettle", "--disable-docs", "--disable-tools",
          "--disable-werror", "--disable-pie", "--python=" + str(args.python.resolve()), "--audio-drv-list=",
-         "--extra-cflags=-I" + str(prefix / "include"),
-         "--extra-ldflags=-L" + str(prefix / "lib") + " -lcrypto"],
+         "--extra-cflags=" + deployment_flag + " -I" + str(prefix / "include"),
+         "--extra-ldflags=" + deployment_flag + " -L" + str(prefix / "lib") + " -lcrypto"],
         ["ninja", "-j" + str(args.jobs), "qemu-system-arm"],
         ["bash", str(source / "contrib/macos-app/make-dylib-macos.sh"), str(output)],
     ]

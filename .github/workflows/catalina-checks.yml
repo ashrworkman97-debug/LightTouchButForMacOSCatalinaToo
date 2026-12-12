@@ -1,0 +1,34 @@
+name: Catalina build checks
+
+on:
+  pull_request:
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/lighttouch/**'
+      - 'macOS/**'
+      - 'scripts/build-release.sh'
+      - 'scripts/release/package-desktop.py'
+      - 'docs/**'
+      - '.github/workflows/catalina-checks.yml'
+  push:
+    branches: ['ci/**', 'catalina/**']
+
+permissions:
+  contents: read
+
+jobs:
+  static-and-resolution:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup default 1.99.1
+      - name: Shell and Python syntax
+        run: |
+          bash -n scripts/build-release.sh
+          python3 -m py_compile macOS/build-engine.py scripts/release/package-desktop.py
+      - name: Resolve Intel macOS dependencies
+        run: cargo metadata --format-version 1 --filter-platform x86_64-apple-darwin > /dev/null

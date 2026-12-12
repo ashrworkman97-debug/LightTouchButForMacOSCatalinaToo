@@ -3,6 +3,7 @@
 
     package-desktop.py OUT --os linux|windows|macos --app BIN --firmwarekit BIN --engine LIB --usbmuxd BIN
         --guest-tools DIR [--lib FILE_OR_DIR]... [--notices GROUP=DIR]... [--group-source GROUP=URL]... [--source-reference URL] [--zip] [--appimage TOOLS]
+        [--macos-arch arm64|x86_64] [--macos-min-version VERSION]  (macOS only; supplied binaries must already match)
         [--onefile]
 
 OUT/                    lighttouch[.exe]; Linux also gets LightTouch, a launcher that puts lib/ on the library path
@@ -34,6 +35,7 @@ REPO = Path(__file__).resolve().parents[2]
 ICONS = REPO / "crates/lighttouch/assets/icon"  # art/icon/make-icons.py
 NAME = re.compile(r"[A-Za-z0-9._-]+")  # what the licence page accepts in a notice path
 TRIPLES = {"linux": "x86_64-unknown-linux-gnu", "windows": "x86_64-pc-windows-gnu", "macos": "aarch64-apple-darwin"}
+MACOS_TRIPLES = {"arm64": "aarch64-apple-darwin", "x86_64": "x86_64-apple-darwin"}
 INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -51,7 +53,7 @@ INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 	<key>CFBundleShortVersionString</key>
 	<string>VERSION</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>13.0</string>
+	<string>MINIMUM_SYSTEM_VERSION</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
@@ -106,10 +108,81 @@ def notices(group_dir, source, source_reference):
     (group_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 
+
+def verify_macos_binary(path, arch, minimum):
+    """Reject a macOS bundle input that cannot run on the bundle's declared target."""
+    path = Path(path)
+    try:
+        architectures = set(subprocess.check_output(["lipo", "-archs", str(path)], text=True).split())
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"package-desktop: cannot inspect macOS architecture of {path}: {exc}")
+    if arch not in architectures:
+        raise SystemExit(
+            f"package-desktop: {path} has architectures {', '.join(sorted(architectures))}; "
+            f"the {arch} app needs a matching slice"
+        )
+    try:
+        load_commands = subprocess.check_output(["otool", "-arch", arch, "-l", str(path)], text=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"package-desktop: cannot inspect macOS load commands of {path}: {exc}")
+    versions = []
+    lines = load_commands.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip() == "cmd LC_BUILD_VERSION":
+            for field in lines[i + 1:i + 8]:
+                match = re.match(r"\s*minos\s+(\d+(?:\.\d+){1,2})\s*$", field)
+                if match:
+                    versions.append(match.group(1))
+                    break
+        elif line.strip() == "cmd LC_VERSION_MIN_MACOSX":
+            for field in lines[i + 1:i + 8]:
+                match = re.match(r"\s*version\s+(\d+(?:\.\d+){1,2})\s*$", field)
+                if match:
+                    versions.append(match.group(1))
+                    break
+    if not versions:
+        raise SystemExit(f"package-desktop: {path} has no readable macOS minimum-version load command")
+    def parts(version):
+        values = [int(part) for part in version.split(".")]
+        return tuple((values + [0, 0, 0])[:3])
+    target = parts(minimum)
+    too_new = [version for version in versions if parts(version) > target]
+    if too_new:
+        raise SystemExit(
+            f"package-desktop: {path} requires macOS {', '.join(too_new)}; "
+            f"the bundle declares {minimum}"
+        )
+
+
+def verify_macos_inputs(args, arch, minimum):
+    required = [args.app, args.firmwarekit, args.engine, args.usbmuxd]
+    for path in required:
+        verify_macos_binary(path, arch, minimum)
+    seen = {path.resolve() for path in required}
+    for lib in args.lib:
+        candidates = sorted(lib.iterdir()) if lib.is_dir() else [lib]
+        for path in candidates:
+            if not path.is_file():
+                continue
+            resolved = path.resolve()
+            if resolved in seen:
+                continue
+            # A directory may contain non-binary metadata alongside its dylibs.
+            if lib.is_dir():
+                kind = subprocess.check_output(["file", "-b", str(resolved)], text=True)
+                if "Mach-O" not in kind:
+                    continue
+            seen.add(resolved)
+            verify_macos_binary(resolved, arch, minimum)
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("out", type=Path)
     a.add_argument("--os", required=True, choices=sorted(TRIPLES))
+    a.add_argument("--macos-arch", choices=sorted(MACOS_TRIPLES), default="arm64",
+                   help="macOS bundle architecture (default: arm64; use x86_64 for Intel Macs)")
+    a.add_argument("--macos-min-version", help="macOS bundle launch minimum (default: 13.0 for arm64, 10.15 for x86_64); supplied binaries must be built for this minimum or older")
     a.add_argument("--app", type=Path, required=True)
     a.add_argument("--firmwarekit", type=Path, required=True)
     a.add_argument("--engine", type=Path, required=True)
@@ -124,7 +197,13 @@ def main():
     a.add_argument("--onefile", action="store_true", help="(Windows) also write OUT.exe with the resources inside")
     args = a.parse_args()
     windows, macos = args.os == "windows", args.os == "macos"
+    if not macos and (args.macos_arch != "arm64" or args.macos_min_version is not None):
+        a.error("--macos-arch and --macos-min-version can only be used with --os macos")
+    target = MACOS_TRIPLES[args.macos_arch] if macos else TRIPLES[args.os]
+    macos_min_version = args.macos_min_version or ("10.15" if args.macos_arch == "x86_64" else "13.0")
     exe = ".exe" if windows else ""
+    if macos:
+        verify_macos_inputs(args, args.macos_arch, macos_min_version)
 
     if args.out.exists():
         shutil.rmtree(args.out)
@@ -148,11 +227,16 @@ def main():
     kegs = []
     if macos:
         version = re.search(r'^version = "(.+)"', (REPO / "Cargo.toml").read_text(), re.M).group(1)
-        (args.out / "Contents/Info.plist").write_text(INFO_PLIST.replace("VERSION", version))
+        (args.out / "Contents/Info.plist").write_text(
+            INFO_PLIST.replace("MINIMUM_SYSTEM_VERSION", macos_min_version).replace("VERSION", version))
         copy(ICONS / "lighttouch.icns", res / "lighttouch.icns")
         given = sorted(libs.iterdir()) if libs.is_dir() else []
         kegs = bundle_dylibs({res / engine: args.engine, res / "usbmuxd-qemu": args.usbmuxd,
                               **{f: given_from.get(f.name.lower(), f) for f in given}}, libs)
+        # Validate the full transitive dylib closure too, not only the explicitly supplied SDL libraries.
+        for dylib in sorted(libs.iterdir()):
+            if dylib.is_file():
+                verify_macos_binary(dylib, args.macos_arch, macos_min_version)
         # The given libraries' own licence files too (SDL2 and SDL3 from Homebrew), not only those of what they load.
         for real in given_from.values():
             if "Cellar" in real.parts:
@@ -169,7 +253,7 @@ def main():
     for group, package, features in [("frontend", "lighttouch", "lighttouch-services/vendored-openssl"),
                                      ("firmware", "lighttouch-firmware", "")]:
         command = [sys.executable, str(stage), str(licenses / group), "--package", package,
-                   "--target", TRIPLES[args.os], "--source-reference", args.source_reference]
+                   "--target", target, "--source-reference", args.source_reference]
         subprocess.run(command + (["--features", features] if features else []), check=True)
     sources = dict(spec.split("=", 1) for spec in args.group_source)
     groups = {}
