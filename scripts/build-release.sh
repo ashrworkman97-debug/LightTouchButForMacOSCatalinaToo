@@ -250,6 +250,9 @@ step_macos() {
     # The engine links an FFmpeg with only the codecs it uses; the USB bridge is the LightTouchMac app's ($LT_MAC_VENDOR). The
     # packager bundles the Homebrew libraries both load, with their licence files, and signs the app ad hoc.
     mac_sh "export PATH=\$HOME/.cargo/bin:$LT_MAC_BREW_PREFIX/bin:/usr/bin:/bin:/usr/sbin:/sbin; cd $m
+        lipo -verify_arch $LT_MAC_ARCH '$LT_MAC_VENDOR/MacOS/usbmuxd' || { echo 'LightTouchMac usbmuxd does not contain the selected architecture: $LT_MAC_ARCH' >&2; exit 1; }
+        rustup target add $target
+        export HOMEBREW_MAKE_JOBS=$LT_MAC_JOBS
         caffeinate -s $LT_MAC_PYTHON app/macOS/build-engine.py --qemu-source \$PWD/qemu --output \$PWD/engine --python $LT_MAC_PYTHON \
             --openssl-prefix $LT_MAC_OPENSSL --deployment-target $LT_MAC_MIN_VERSION --jobs $LT_MAC_JOBS --ffmpeg-archive \$PWD/$ff > engine.log 2>&1 || { tail -30 engine.log; exit 1; }
         brew list sdl2 > /dev/null 2>&1 || brew install sdl2 > /dev/null
