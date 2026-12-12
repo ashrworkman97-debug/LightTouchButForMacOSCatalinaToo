@@ -143,7 +143,8 @@ def verify_macos_binary(path, arch, minimum):
     if not versions:
         raise SystemExit(f"package-desktop: {path} has no readable macOS minimum-version load command")
     def parts(version):
-        return tuple(int(part) for part in version.split("."))
+        values = [int(part) for part in version.split(".")]
+        return tuple((values + [0, 0, 0])[:3])
     target = parts(minimum)
     too_new = [version for version in versions if parts(version) > target]
     if too_new:
