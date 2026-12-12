@@ -155,18 +155,25 @@ def verify_macos_binary(path, arch, minimum):
 
 
 def verify_macos_inputs(args, arch, minimum):
-    binaries = [args.app, args.firmwarekit, args.engine, args.usbmuxd]
+    required = [args.app, args.firmwarekit, args.engine, args.usbmuxd]
+    for path in required:
+        verify_macos_binary(path, arch, minimum)
+    seen = {path.resolve() for path in required}
     for lib in args.lib:
-        binaries.extend(sorted(lib.iterdir()) if lib.is_dir() else [lib])
-    seen = set()
-    for path in binaries:
-        if not path.is_file() or path.suffix in (".txt", ".md", ".json"):
-            continue
-        resolved = path.resolve()
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        verify_macos_binary(resolved, arch, minimum)
+        candidates = sorted(lib.iterdir()) if lib.is_dir() else [lib]
+        for path in candidates:
+            if not path.is_file():
+                continue
+            resolved = path.resolve()
+            if resolved in seen:
+                continue
+            # A directory may contain non-binary metadata alongside its dylibs.
+            if lib.is_dir():
+                kind = subprocess.check_output(["file", "-b", str(resolved)], text=True)
+                if "Mach-O" not in kind:
+                    continue
+            seen.add(resolved)
+            verify_macos_binary(resolved, arch, minimum)
 
 
 def main():
@@ -224,6 +231,10 @@ def main():
         given = sorted(libs.iterdir()) if libs.is_dir() else []
         kegs = bundle_dylibs({res / engine: args.engine, res / "usbmuxd-qemu": args.usbmuxd,
                               **{f: given_from.get(f.name.lower(), f) for f in given}}, libs)
+        # Validate the full transitive dylib closure too, not only the explicitly supplied SDL libraries.
+        for dylib in sorted(libs.iterdir()):
+            if dylib.is_file():
+                verify_macos_binary(dylib, args.macos_arch, macos_min_version)
         # The given libraries' own licence files too (SDL2 and SDL3 from Homebrew), not only those of what they load.
         for real in given_from.values():
             if "Cellar" in real.parts:
