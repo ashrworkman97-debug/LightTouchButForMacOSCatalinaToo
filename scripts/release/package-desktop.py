@@ -122,7 +122,7 @@ def verify_macos_binary(path, arch, minimum):
             f"the {arch} app needs a matching slice"
         )
     try:
-        load_commands = subprocess.check_output(["otool", "-l", str(path)], text=True)
+        load_commands = subprocess.check_output(["otool", "-arch", arch, "-l", str(path)], text=True)
     except (OSError, subprocess.CalledProcessError) as exc:
         raise SystemExit(f"package-desktop: cannot inspect macOS load commands of {path}: {exc}")
     versions = []
