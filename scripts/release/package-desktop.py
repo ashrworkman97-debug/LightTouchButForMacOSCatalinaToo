@@ -108,6 +108,66 @@ def notices(group_dir, source, source_reference):
     (group_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 
+
+def verify_macos_binary(path, arch, minimum):
+    """Reject a macOS bundle input that cannot run on the bundle's declared target."""
+    path = Path(path)
+    try:
+        architectures = set(subprocess.check_output(["lipo", "-archs", str(path)], text=True).split())
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"package-desktop: cannot inspect macOS architecture of {path}: {exc}")
+    if arch not in architectures:
+        raise SystemExit(
+            f"package-desktop: {path} has architectures {', '.join(sorted(architectures))}; "
+            f"the {arch} app needs a matching slice"
+        )
+    try:
+        load_commands = subprocess.check_output(["otool", "-l", str(path)], text=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"package-desktop: cannot inspect macOS load commands of {path}: {exc}")
+    versions = []
+    lines = load_commands.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip() == "cmd LC_BUILD_VERSION":
+            for field in lines[i + 1:i + 8]:
+                match = re.match(r"\s*minos\s+(\d+(?:\.\d+){1,2})\s*$", field)
+                if match:
+                    versions.append(match.group(1))
+                    break
+        elif line.strip() == "cmd LC_VERSION_MIN_MACOSX":
+            for field in lines[i + 1:i + 8]:
+                match = re.match(r"\s*version\s+(\d+(?:\.\d+){1,2})\s*$", field)
+                if match:
+                    versions.append(match.group(1))
+                    break
+    if not versions:
+        raise SystemExit(f"package-desktop: {path} has no readable macOS minimum-version load command")
+    def parts(version):
+        return tuple(int(part) for part in version.split("."))
+    target = parts(minimum)
+    too_new = [version for version in versions if parts(version) > target]
+    if too_new:
+        raise SystemExit(
+            f"package-desktop: {path} requires macOS {', '.join(too_new)}; "
+            f"the bundle declares {minimum}"
+        )
+
+
+def verify_macos_inputs(args, arch, minimum):
+    binaries = [args.app, args.firmwarekit, args.engine, args.usbmuxd]
+    for lib in args.lib:
+        binaries.extend(sorted(lib.iterdir()) if lib.is_dir() else [lib])
+    seen = set()
+    for path in binaries:
+        if not path.is_file() or path.suffix in (".txt", ".md", ".json"):
+            continue
+        resolved = path.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        verify_macos_binary(resolved, arch, minimum)
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("out", type=Path)
@@ -134,7 +194,7 @@ def main():
     target = MACOS_TRIPLES[args.macos_arch] if macos else TRIPLES[args.os]
     macos_min_version = args.macos_min_version or ("10.15" if args.macos_arch == "x86_64" else "13.0")
     exe = ".exe" if windows else ""
-
+    if macos:\n        verify_macos_inputs(args, args.macos_arch, macos_min_version)\n
     if args.out.exists():
         shutil.rmtree(args.out)
     res = args.out / ("Contents/Resources" if macos else "resources")
