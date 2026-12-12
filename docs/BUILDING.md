@@ -162,12 +162,14 @@ restricted-DNS patch is checked); `prepare` copies them into the release's engin
 | `windows` | the MinGW engine build in `win-cross/` | `Windows/tools/build-engine.sh` (engine and FFmpeg) |
 | `linux` | `linux-build/runtime/`: the engine, `usbmuxd-qemu` and the libraries they load | `scripts/release/linux-inner.sh` in the Debian 11 Docker image `$LT_LINUX_IMAGE` |
 | `desktop` | `out/LightTouch-vX-Linux-x86_64.AppImage`, `out/LightTouch-vX-Windows-x86_64.exe` | the app built against glibc 2.31 (`scripts/release/build-desktop-linux.sh`) and cross-built for Windows, the Windows engine relinked as a DLL, then `scripts/release/package-desktop.py` (Windows: one `.exe` carrying its resources, `--onefile`) |
-| `macos` | `out/LightTouch-vX-macOS-arm64.zip` | on `$LT_MAC`: fetches both commits from GitHub, `macOS/build-engine.py`, `cargo build`, `package-desktop.py --os macos` (signed ad hoc), `ditto` |
+| `macos` | `out/LightTouch-vX-macOS-{arm64,x86_64}.zip` | on `$LT_MAC`: fetches both commits from GitHub, builds the native engine and Rust app for the selected architecture, validates and packages the `.app` (signed ad hoc), then `ditto` |
 | `finish` | source archives, `armv6.itpack` and `armv7.itpack`, `LICENSE.txt`, `SHA256SUMS`, `RELEASE-MANIFEST.json` | `scripts/release/finish.py`; checks the APK carries `$LT_GUEST_TOOLS` |
 
 A run skips steps already done; name a step to run it again. The prebuilt inputs (dependency prefixes, the MinGW
 sysroot, the Windows USB bridge, the notices, the Mac's LightTouchMac app for its USB bridge) are variables at the top
-of the script, settable in `scripts/build.env`. The `android` step builds the guest tools from the release's engine on
+of the script, settable in `scripts/build.env`.
+
+For Intel Catalina, set `LT_MAC_ARCH=x86_64` (10.15 deployment target and `/usr/local` prefix are selected by default). `LT_MAC_JOBS` defaults to `1` to limit peak memory use on older Macs; increase it on machines with more RAM. `LT_MAC_PYTHON` and `LT_MAC_OPENSSL` can point to Catalina-compatible Python and OpenSSL 3 installations. The macOS build still needs a compatible native toolchain and the engine dependencies (glib, pixman, libslirp, nettle, OpenSSL 3, Meson, Ninja, pkg-config, SDL2 and SDL3); current Homebrew may not provide usable Catalina bottles, so those dependencies must be available locally and compatible with 10.15. The `android` step builds the guest tools from the release's engine on
 `$LT_MAC` (`firmware-tools`) unless `LT_GUEST_TOOLS` names a folder, and `firmwarekit-android` with the Rust Android
 target and the NDK. `Android/BUILD-AND-RUN.md` has the sealed two-ABI Android recipe.
 
